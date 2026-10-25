@@ -2,10 +2,44 @@
 
 Date: 2026-09-16. Branch: `615.71.09-p2p-48g`.
 
-This is a source integration for isolated hardware validation. No 615 GPU runtime,
-NCCL, module-load, or DKMS installation test has been performed. The other design
-notes and hardware logs in this directory were carried forward from the earlier
-590/595 work and do not establish 615 compatibility.
+The original September integration below was a source and compile validation.
+The October update adds the deployed 610 branch's safety fixes and has also been
+loaded and tested on an eight-RTX-3090 24 GB host. The earlier 590/595 logs do not
+establish 615 compatibility, and the new 24 GB results do not validate the dynamic
+48 GB AD102 path, NCCL, or installation of the custom Debian packages.
+
+## October 2026 safety migration
+
+On 2026-10-25, the existing six commits on top of aikitoria
+`615.71.09-p2p` (`c8bff5400e2fc8bda4cb9a141fb596aad607a35f`) were retained.
+Eleven safety commits from `610.57.04-p2p-48g` through `e896127` were then replayed
+onto this branch, producing driver source commit
+`7812dde8eed7b13fbf924bdde4f9cbda33847f87`. The dynamic BAR1 port was already
+present as `da77ddd`, so its 610 cherry-pick `d714238` was not duplicated.
+
+The migrated changes include a default-off pre-Hopper BAR1 managed-memory gate,
+SYS_NON_COHERENT encoding, DMA-window alignment checks, compressed peer-mapping
+handling, sysmem L2 invalidation, dynamic-window cleanup, and no-mailbox capability
+checks. `nvidia_uvm.uvm_bar1_p2p_managed=0` is the default: explicit external
+P2P mappings remain available, while managed pages stage through sysmem on these
+pre-Hopper BAR1 pairs. Static pairs can opt into experimental managed-memory peer
+access with `uvm_bar1_p2p_managed=1`; dynamic pairs remain excluded regardless of
+the parameter. No opt-in was enabled during the deployment validation.
+
+All five modules compiled for Ubuntu 22.04 kernel `6.8.0-138-generic` on x86_64.
+`tests/test-method3-host.py` passed; `tests/test-libcuda-patch.py` ran 13 tests with
+two skips. `tests/test-driver-packages.py` was not run against release payloads:
+this deployment used Ubuntu's matching 615 userspace and loose patched modules,
+not the custom Debian packages or their pinned libcuda payload.
+
+On S4, the OS reboot loaded the patched 615 modules with eight 24 GB RTX 3090s
+and 32 GB BAR1 apertures. All 56 directed peer copies of 256 MiB passed complete
+buffer SHA-256 validation. The host retained 350 W limits on all cards, had no
+failed systemd units or new NVIDIA Xid/assert errors at the check, and had no
+gpu-unlock module or opt-in. FP16/BF16 FP32-accumulation and TF32 GEMM baselines
+were also collected separately from the correctness tests. These results cover
+this static BAR1 configuration; the dynamic 48 GB and mixed-generation paths
+still need their own hardware validation.
 
 ## Sources
 
@@ -45,7 +79,8 @@ The dynamic path is still scoped to explicit external allocations on homogeneous
   skip those mappings; mixed static/dynamic pairs are rejected.
 - Dynamic capability queries report no global DMA window (`0/0`). Managed-memory
   peer migration and UVM physical peer copies remain outside the supported scope;
-  this port does not add a managed-memory gate.
+  the October migration adds an explicit gate that prevents managed-memory direct
+  peer access for these dynamic pairs.
 - The 615 GMMU/PTE interfaces and static BAR1 address checks are preserved. A
   separate dynamic encoder converts allocation-relative offsets through those
   checks, rather than treating physical framebuffer offsets as window offsets.
